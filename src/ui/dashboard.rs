@@ -130,9 +130,7 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
     status_row.add_suffix(&power);
     {
         let row_power = power.clone();
-        status_row.connect_activated(move |_| {
-            row_power.set_active(!row_power.is_active())
-        });
+        status_row.connect_activated(move |_| row_power.set_active(!row_power.is_active()));
     }
     status_group.add(&status_row);
 
@@ -163,10 +161,7 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
     {
         let copy_row_state = state.clone();
         proxy_row.connect_activated(move |row| {
-            let address = format!(
-                "127.0.0.1:{}",
-                copy_row_state.config.borrow().core.mixed_port
-            );
+            let address = format!("127.0.0.1:{}", copy_row_state.effective_mixed_port());
             widgets::copy_to_clipboard(row, &address);
             copy_row_state.toast(t("Proxy address copied"));
         });
@@ -271,8 +266,8 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
         let tun = combo.selected() == 0;
         mode_state.config.borrow_mut().core.tun_enabled = tun;
         mode_state.save();
-        // Switching mode rewrites the config, so a running core has to take it.
-        if mode_state.is_running() {
+        // Switching mode rewrites the config, so an active core has to take it.
+        if mode_state.is_active() {
             state::apply(&mode_state);
         } else {
             mode_state.notify();
@@ -281,7 +276,7 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
 
     let copy_state = state.clone();
     copy_proxy.connect_clicked(move |button| {
-        let address = format!("127.0.0.1:{}", copy_state.config.borrow().core.mixed_port);
+        let address = format!("127.0.0.1:{}", copy_state.effective_mixed_port());
         widgets::copy_to_clipboard(button, &address);
         copy_state.toast(t("Proxy address copied"));
     });
@@ -322,9 +317,11 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
         update_row.set_subtitle(t("Download nodes again and reload"));
 
         let running = state.is_running();
-        power.set_active(running);
+        let active = state.is_active();
+        power.set_active(active);
 
         let status = state.status.borrow().clone();
+        let apply_error = state.apply_error.borrow().clone();
         let version = state.core_version.borrow().clone();
         match &status {
             CoreStatus::Running => {
@@ -340,6 +337,12 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
                     "A core this app did not start is running. Turning the switch off will stop it.",
                 ));
             }
+            CoreStatus::Starting => {
+                status_row.set_title(t("Starting…"));
+                status_row.set_subtitle(t(
+                    "Waiting for the controller and the selected subscription",
+                ));
+            }
             CoreStatus::Stopped => {
                 status_row.set_title(t("Stopped"));
                 status_row.set_subtitle(t("The proxy core is not running"));
@@ -347,6 +350,14 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
             CoreStatus::Failed(err) => {
                 status_row.set_title(t("Failed to start"));
                 status_row.set_subtitle(err);
+            }
+        }
+        if running {
+            if let Some(error) = apply_error {
+                status_row.set_subtitle(&tf(
+                    "{} The previously accepted configuration is still running.",
+                    &[&error],
+                ));
             }
         }
 
@@ -357,13 +368,21 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
                 None => t("none").to_string(),
             });
 
+            let tun_active = if running {
+                state
+                    .effective_tun_enabled()
+                    .unwrap_or(cfg.core.tun_enabled)
+            } else {
+                cfg.core.tun_enabled
+            };
             mode_picker.set_selected(if cfg.core.tun_enabled { 0 } else { 1 });
-            proxy_row.set_visible(!cfg.core.tun_enabled);
+            proxy_row.set_visible(!tun_active);
+            let effective_port = state.effective_mixed_port();
             proxy_row.set_subtitle(&tf(
                 "127.0.0.1:{} (HTTP and SOCKS){}",
                 &[
-                    &cfg.core.mixed_port,
-                    &if cfg.core.set_system_proxy {
+                    &effective_port,
+                    &if state.system_proxy_published() {
                         t(", published to the desktop")
                     } else {
                         ""

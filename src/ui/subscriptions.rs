@@ -9,6 +9,7 @@ use crate::api::format_bytes;
 use crate::config::Subscription;
 use crate::i18n::{t, tf};
 use crate::state::{self, AppState};
+use crate::subscription;
 use crate::ui::widgets;
 
 /// `Key: value` per line, `{hwid}` substituted at request time.
@@ -171,19 +172,34 @@ fn confirm_delete(state: &Rc<AppState>, parent: &impl IsA<gtk::Widget>, id: Stri
         if response != "delete" {
             return;
         }
-        {
+        let removed_active = state
+            .config
+            .borrow()
+            .active()
+            .is_some_and(|sub| sub.id == id);
+        let has_replacement = {
             let mut cfg = state.config.borrow_mut();
             if let Some(sub) = cfg.subscription(&id) {
                 let _ = std::fs::remove_file(sub.profile_path());
+                state.invalidate_update_generation(&id);
             }
             cfg.subscriptions.retain(|s| s.id != id);
-            if cfg.active_subscription.as_deref() == Some(id.as_str()) {
+            let explicit_valid = cfg
+                .active_subscription
+                .as_ref()
+                .is_some_and(|active| cfg.subscription(active).is_some());
+            if removed_active || !explicit_valid {
                 cfg.active_subscription = cfg.subscriptions.first().map(|s| s.id.clone());
             }
-        }
+            cfg.active().is_some()
+        };
         state.commit();
-        if state.is_running() {
-            state::apply(&state);
+        if removed_active && state.is_active() {
+            if has_replacement {
+                state::apply(&state);
+            } else {
+                state::stop(&state);
+            }
         }
     });
     dialog.present(Some(parent.as_ref()));
@@ -278,11 +294,26 @@ pub fn page(state: &Rc<AppState>) -> gtk::Widget {
                 if select_state.is_refreshing() || !button.is_active() {
                     return;
                 }
+                let cached = select_state
+                    .config
+                    .borrow()
+                    .subscription(&select_id)
+                    .and_then(subscription::load_cached)
+                    .is_some_and(|proxies| !proxies.is_empty());
+                if !cached {
+                    select_state.toast(t(
+                        "This subscription has no downloaded nodes yet. Update it before switching.",
+                    ));
+                    // Rebuild from the unchanged active id, which resets the
+                    // radio button the user just toggled.
+                    select_state.notify();
+                    return;
+                }
                 select_state.config.borrow_mut().active_subscription = Some(select_id.clone());
                 // Cached latencies belong to the previous subscription's nodes.
                 select_state.delays.borrow_mut().clear();
                 select_state.commit();
-                if select_state.is_running() {
+                if select_state.is_active() {
                     state::apply(&select_state);
                 } else if select_state.config.borrow().core.auto_test_on_apply {
                     state::auto_test_offline(&select_state);

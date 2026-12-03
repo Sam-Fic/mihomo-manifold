@@ -64,6 +64,7 @@ fn main() -> gtk::glib::ExitCode {
     app.connect_shutdown(|_| {
         corectl::stop();
         corectl::stop_scratch();
+        sysproxy::clear_ours();
     });
 
     app.run()

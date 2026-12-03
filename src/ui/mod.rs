@@ -129,7 +129,7 @@ pub fn build_window(app: &adw::Application) {
             match command {
                 crate::tray::TrayCommand::Show => command_window.present(),
                 crate::tray::TrayCommand::ToggleCore => {
-                    if command_state.is_running() {
+                    if command_state.is_active() {
                         state::stop(&command_state);
                     } else {
                         state::apply(&command_state);
@@ -160,15 +160,17 @@ pub fn build_window(app: &adw::Application) {
 
     let tray_status = tray.status.clone();
     state.subscribe(move |state| {
-        let _ = tray_status.try_send(state.is_running());
+        let _ = tray_status.try_send(state.is_active());
     });
 
-    // First paint, then find out whether a core is already running.
+    // First paint, then find out whether a core is already running. When
+    // autostart is enabled it owns the first probe, avoiding two concurrent
+    // startup decisions about the same absent controller.
     state.notify();
-    state::refresh_status(&state);
-
     if state.config.borrow().core.autostart_core {
-        state::apply(&state);
+        state::autostart(&state);
+    } else {
+        state::refresh_status(&state);
     }
 
     let poll_state = state.clone();

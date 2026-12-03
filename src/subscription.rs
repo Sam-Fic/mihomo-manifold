@@ -25,6 +25,9 @@ pub struct Fetched {
     pub proxies: Vec<Value>,
     pub user_info: Option<UserInfo>,
     pub title: Option<String>,
+    /// Raw profile, persisted only after the UI confirms this is still the
+    /// latest request for the subscription.
+    pub raw: String,
 }
 
 /// `upload=1; download=2; total=3; expire=4`
@@ -150,13 +153,11 @@ pub async fn fetch(sub: Subscription, hwid: HwidSettings) -> Result<Fetched, Fet
 
     let (proxies, doc_title) = extract_proxies(&body)?;
 
-    crate::paths::write_private(&sub.profile_path(), &body)
-        .map_err(|e| FetchError::Io(e.to_string()))?;
-
     Ok(Fetched {
         proxies,
         user_info,
         title: header_title.or(doc_title),
+        raw: body,
     })
 }
 

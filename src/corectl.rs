@@ -24,7 +24,9 @@ pub const NIXOS_WRAPPER: &str = "/run/wrappers/bin/mihomo";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreStatus {
     Stopped,
-    /// Running as our child.
+    /// A child was spawned and its controller is being checked.
+    Starting,
+    /// Running as our child and answering on the controller.
     Running,
     /// Reachable on the controller port but not started by this GUI.
     Adopted,
@@ -145,16 +147,34 @@ pub fn is_child_alive() -> bool {
     }
 }
 
+pub fn child_pid() -> Option<u32> {
+    CHILD.lock().unwrap().as_ref().map(|child| child.id())
+}
+
+/// Liveness check for one startup attempt. If a newer process has replaced
+/// `pid`, return false without touching the newer child slot.
+pub fn is_child_pid_alive(pid: u32) -> bool {
+    let mut guard = CHILD.lock().unwrap();
+    match guard.as_mut() {
+        Some(child) if child.id() == pid => match child.try_wait() {
+            Ok(None) => true,
+            _ => {
+                *guard = None;
+                false
+            }
+        },
+        _ => false,
+    }
+}
+
 /// Write the generated config and (re)start the core against it.
-pub fn start(cfg: &AppConfig, generated_yaml: &str) -> Result<()> {
+///
+/// All fallible preparation happens before the previous child is stopped.
+/// Otherwise a missing binary or unwritable log would needlessly destroy a
+/// running, otherwise usable core.
+pub fn start(cfg: &AppConfig, generated_yaml: &str, adopted_binary: Option<&str>) -> Result<()> {
     let dir = paths::core_dir();
     paths::ensure_dir(&dir).context("creating the core working directory")?;
-    let config_path = paths::generated_config();
-    paths::write_private(&config_path, generated_yaml).context("writing the generated config")?;
-
-    if is_child_alive() {
-        stop();
-    }
 
     let binary = cfg.core.resolve_binary();
     let resolved = which(&binary).ok_or_else(|| {
@@ -170,6 +190,17 @@ pub fn start(cfg: &AppConfig, generated_yaml: &str) -> Result<()> {
         .open(paths::core_log())
         .context("opening the core log")?;
     let log_err = log.try_clone()?;
+
+    let config_path = paths::generated_config();
+    paths::write_private(&config_path, generated_yaml).context("writing the generated config")?;
+
+    if is_child_alive() {
+        stop();
+    } else if let Some(binary) = adopted_binary {
+        // An adopted core owns the old listener. Starting a second child
+        // before stopping it would only fail with "address already in use".
+        stop_external(binary);
+    }
 
     let child = Command::new(&resolved)
         .arg("-d")
@@ -196,8 +227,29 @@ pub fn stop() -> bool {
     let mut guard = CHILD.lock().unwrap();
     match guard.take() {
         Some(mut child) => {
-            let _ = child.kill();
-            let _ = child.wait();
+            let pid = child.id();
+            // SIGTERM lets mihomo remove its TUN interface/routes. Killing
+            // it first can leave the host pointing into a dead tunnel.
+            let _ = Command::new("kill")
+                .arg("-TERM")
+                .arg(pid.to_string())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
             true
         }
         None => false,

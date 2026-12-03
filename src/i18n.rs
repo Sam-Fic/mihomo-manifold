@@ -150,6 +150,15 @@ const ZH: &[(&str, &str)] = &[
         "已停止一个非本程序启动的内核（{}）。",
     ),
     ("Failed to start", "启动失败"),
+    ("Starting…", "正在启动…"),
+    (
+        "Waiting for the controller and the selected subscription",
+        "正在等待控制端口和所选订阅就绪",
+    ),
+    (
+        "{} The previously accepted configuration is still running.",
+        "{} 此前已生效的配置仍在运行。",
+    ),
     ("{} — {} nodes", "{} — {} 个节点"),
     ("127.0.0.1:{} (HTTP and SOCKS){}", "127.0.0.1:{}（HTTP 与 SOCKS）{}"),
     (", published to the desktop", "，已发布为系统代理"),
@@ -242,6 +251,18 @@ const ZH: &[(&str, &str)] = &[
         "添加面板提供的订阅地址即可；HWID 请求头会自动发送。",
     ),
     ("Use this subscription", "使用此订阅"),
+    (
+        "This subscription has no downloaded nodes yet. Update it before switching.",
+        "该订阅还没有已下载的节点，请先更新再切换。",
+    ),
+    (
+        "Subscription switch failed; kept the previous subscription.",
+        "订阅切换失败，已保留原订阅。",
+    ),
+    (
+        "No usable subscription remains; stopping the core.",
+        "已无可用订阅，正在停止内核。",
+    ),
     ("Update now", "立即更新"),
     ("Edit", "编辑"),
     // ---- 日志页 ----
@@ -475,6 +496,26 @@ const ZH: &[(&str, &str)] = &[
     ("Configuration reloaded", "配置已重载"),
     ("Could not write the config: {}", "写入配置文件失败：{}"),
     ("Reload failed: {}", "重载失败：{}"),
+    (
+        "The active subscription contains no named proxies.",
+        "当前订阅不包含具有名称的可用节点。",
+    ),
+    (
+        "The active subscription contains a duplicate node name: {}",
+        "当前订阅包含重复的节点名称：{}",
+    ),
+    (
+        "the core exited during startup; check the Logs page",
+        "内核在启动过程中退出，请查看日志页",
+    ),
+    (
+        "the core did not load the generated config in time",
+        "内核未能及时加载生成的配置",
+    ),
+    (
+        "reload was accepted but the new nodes did not become active",
+        "内核已接受重载，但新节点未变为活动状态",
+    ),
     ("Core started", "内核已启动"),
     ("{}. Check the Logs page.", "{}。请查看日志页。"),
     ("controller unreachable", "无法连接控制端口"),

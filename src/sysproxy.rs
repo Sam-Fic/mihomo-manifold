@@ -8,6 +8,11 @@
 
 use gtk::gio;
 use gtk::prelude::*;
+use std::sync::atomic::{AtomicU16, Ordering};
+
+/// Port published by this process. It lets shutdown undo only our own change
+/// instead of blindly disabling a proxy the user configured independently.
+static PUBLISHED_PORT: AtomicU16 = AtomicU16::new(0);
 
 const SCHEMA: &str = "org.gnome.system.proxy";
 const HTTP: &str = "org.gnome.system.proxy.http";
@@ -42,6 +47,7 @@ pub fn set(host: &str, port: u16) -> bool {
     // The mixed port speaks HTTP and SOCKS, so one address covers all three.
     let _ = root.set_string("mode", "manual");
     gio::Settings::sync();
+    PUBLISHED_PORT.store(port, Ordering::Relaxed);
     true
 }
 
@@ -52,7 +58,23 @@ pub fn clear() -> bool {
     };
     let _ = root.set_string("mode", "none");
     gio::Settings::sync();
+    PUBLISHED_PORT.store(0, Ordering::Relaxed);
     true
+}
+
+/// Drop the ownership record after the proxy no longer points at this port.
+/// Compare-and-swap avoids forgetting a newer publication.
+pub fn forget_ours(port: u16) {
+    let _ = PUBLISHED_PORT.compare_exchange(port, 0, Ordering::Relaxed, Ordering::Relaxed);
+}
+
+/// Clear the proxy only if it still points at the port we published. If the
+/// user has since changed the system proxy, leave their setting alone.
+pub fn clear_ours() {
+    let port = PUBLISHED_PORT.swap(0, Ordering::Relaxed);
+    if port != 0 && points_at("127.0.0.1", port) {
+        clear();
+    }
 }
 
 /// Whether the desktop currently points at this host and port.
