@@ -1,7 +1,7 @@
 # Release process
 
-A release is a version number in `Cargo.toml`, a `v*` tag, and the `.deb` that
-the tag makes CI build. The steps below run in order.
+A release is a version number in `Cargo.toml`, a `v*` tag, and the amd64 and
+arm64 `.deb` packages that the tag makes CI build. The steps below run in order.
 
 There is no `CHANGELOG.md`: release notes are generated from the commit log, so
 the commit subjects are the user-facing changelog. Write them accordingly.
@@ -48,7 +48,23 @@ git push origin main "vX.Y.Z"
 
 The push of the tag is what starts the release. Pushing `main` on its own runs
 the tests only — `Build Debian package` triggers on tags and manual dispatch
-alone.
+alone. Tag pushes build both architectures on `ubuntu-26.04` and
+`ubuntu-26.04-arm` and publish both packages.
+
+To add a missing architecture to a release that already exists, dispatch the
+workflow instead of moving the tag:
+
+```bash
+gh workflow run build-deb.yml --ref main \
+  -f release_tag=vX.Y.Z \
+  -f source_ref=vX.Y.Z
+```
+
+`release_tag` is the release to repair; `source_ref` is the exact tree to
+build from, so a newer `main` does not leak into an older release. Manual runs
+upload only assets the release does not already have, and merge their checksums
+into the published `SHA256SUMS`. Leave `release_tag` empty to build artifacts
+without touching a release.
 
 ### 4. Watch the build
 
@@ -62,8 +78,8 @@ re-runs the build on its own, so a broken tree fails there too.
 
 ### 5. Check the release
 
-The workflow creates the release if it does not exist, then uploads the package
-and its checksum with `--clobber`. Confirm both landed:
+The workflow creates the release if it does not exist, then uploads both
+packages and one checksum file with `--clobber`. Confirm they landed:
 
 ```bash
 gh release view "vX.Y.Z"
@@ -73,15 +89,16 @@ dpkg-deb --contents /tmp/check/*.deb | head
 cd /tmp/check && sha256sum -c SHA256SUMS
 ```
 
-The SHA256SUMS file is generated with paths relative to `result/`, so `sha256sum
--c` has to run from the directory you downloaded into.
+The SHA256SUMS file lists bare filenames, so `sha256sum -c` has to run from the
+directory you downloaded into.
 
 ## What ships in a release
 
 | Asset | Notes |
 |-------|-------|
-| `mihomo-manifold_<version>_amd64.deb` | The package. Self-contained: GUI, core, desktop entry, icons. |
-| `SHA256SUMS` | Checksum for the above. |
+| `mihomo-manifold_<version>_amd64.deb` | x86-64 package. Self-contained: GUI, core, desktop entry, icons. |
+| `mihomo-manifold_<version>_arm64.deb` | AArch64 package. Same contents, native ARM build. |
+| `SHA256SUMS` | Checksums for both packages. |
 
 The core version is pinned separately in `packaging/build-deb.sh` and is
 reported in the job log, not in the file name. A release that changes the
@@ -94,6 +111,7 @@ not.
 |---------|-------|-----|
 | `tag vX.Y.Z does not match Cargo.toml version A.B.C` | The two drifted apart | Bump `Cargo.toml`, delete the tag, re-tag and force-push: `git tag -d vX.Y.Z && git tag -a vX.Y.Z -m … && git push origin +refs/tags/vX.Y.Z` |
 | Release exists but has no `.deb` | The job failed after `gh release create`, or the tag predates the workflow | Re-run the failed job. If the workflow is not registered on the tag's commit, use [promote-artifact.yml](../.github/workflows/promote-artifact.yml) instead |
+| Release has only one architecture | One matrix job failed, or the tag predates the arm64 build | Dispatch the workflow with `release_tag` and `source_ref` set to that tag; it adds only the missing asset |
 | `grep -q … package-contents.txt` failed in the build | The package is missing part of its payload | A real packaging bug. Reproduce locally with `packaging/build-deb.sh`; the same assertions are in `docs/packaging/debian.md` |
 | Tag pushed to `upstream` instead of `origin` | Wrong remote | `git push origin +refs/tags/vX.Y.Z` and delete the tag on the other remote. Note that a tag on someone else's repository is visible to them immediately and cannot be un-pushed from your side |
 | Release published from the wrong artifact | A manual upload | `gh release upload vX.Y.Z <file> --clobber` overwrites it; re-run the build if the file itself is wrong |

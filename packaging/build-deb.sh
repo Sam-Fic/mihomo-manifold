@@ -43,11 +43,23 @@ MIHOMO_VERSION=${MIHOMO_VERSION:-v1.19.31}
 MIHOMO_TAG=${MIHOMO_TAG:-$MIHOMO_VERSION}
 
 case "$ARCH" in
-    amd64) MIHOMO_ASSET="mihomo-linux-amd64-v1-${MIHOMO_VERSION}.gz" ;;
-    arm64) MIHOMO_ASSET="mihomo-linux-arm64-v1-${MIHOMO_VERSION}.gz" ;;
+    amd64)
+        MIHOMO_ASSET="mihomo-linux-amd64-v1-${MIHOMO_VERSION}.gz"
+        ELF_MACHINE="Advanced Micro Devices X86-64"
+        ;;
+    arm64)
+        # Upstream has no -v1 segment on the arm64 asset. Adding one gives a
+        # 404, so do not derive this name from the amd64 spelling.
+        MIHOMO_ASSET="mihomo-linux-${MIHOMO_VERSION}.gz"
+        ELF_MACHINE="AArch64"
+        ;;
     *)     die "no mihomo asset mapped for '$ARCH' — add a case to build-deb.sh" ;;
 esac
 MIHOMO_URL=${MIHOMO_URL:-https://github.com/MetaCubeX/mihomo/releases/download/$MIHOMO_TAG/$MIHOMO_ASSET}
+
+# One cache per architecture: building amd64 and arm64 on the same host must
+# never let the second package pick up the first one's core.
+CORE=$BUILD/mihomo-$ARCH
 
 GUI_SRC=$ROOT/target/release/$PKG
 [ -x "$GUI_SRC" ] || die "$GUI_SRC missing — run: cargo build --release"
@@ -62,26 +74,31 @@ if [ -n "${MIHOMO_BIN:-}" ]; then
     say "using existing core $MIHOMO_BIN"
     [ -f "$MIHOMO_BIN" ] || die "MIHOMO_BIN does not exist: $MIHOMO_BIN"
     # `install` refuses to copy a file onto itself ("are the same file"), and
-    # pointing MIHOMO_BIN at $BUILD/mihomo is the obvious thing to do when the
-    # core is already staged -- which is exactly the offline case this escape
-    # hatch exists for. Compare the resolved paths and skip the copy if they
-    # are the same file; chmod below brings the mode in line either way.
-    if [ "$(realpath -m -- "$MIHOMO_BIN")" = "$(realpath -m -- "$BUILD/mihomo")" ]; then
+    # pointing MIHOMO_BIN at $CORE is the obvious thing to do when the core is
+    # already staged -- which is exactly the offline case this escape hatch
+    # exists for. Compare the resolved paths and skip the copy if they are the
+    # same file; chmod below brings the mode in line either way.
+    if [ "$(realpath -m -- "$MIHOMO_BIN")" = "$(realpath -m -- "$CORE")" ]; then
         say "core already in place, leaving it there"
     else
-        install -m 755 -- "$MIHOMO_BIN" "$BUILD/mihomo"
+        install -m 755 -- "$MIHOMO_BIN" "$CORE"
     fi
-    chmod 755 "$BUILD/mihomo"
-elif [ ! -x "$BUILD/mihomo" ]; then
+    chmod 755 "$CORE"
+elif [ ! -x "$CORE" ]; then
     have curl || die "curl is required"
     say "downloading $MIHOMO_URL"
-    curl -fsSL --retry 3 -o "$BUILD/mihomo.gz" "$MIHOMO_URL"
+    curl -fsSL --retry 3 -o "$CORE.gz" "$MIHOMO_URL"
     # mihomo ships a plain executable, not an archive, inside a .gz.
-    gzip -dc "$BUILD/mihomo.gz" > "$BUILD/mihomo"
-    chmod 755 "$BUILD/mihomo"
-    rm -f "$BUILD/mihomo.gz"
+    gzip -dc "$CORE.gz" > "$CORE"
+    chmod 755 "$CORE"
+    rm -f "$CORE.gz"
 fi
-"$BUILD/mihomo" -v | head -1 | sed 's/^/    /'
+# A wrong-architecture core still runs `-v` under qemu but produces a package
+# that cannot start on the target. Fail here, not on the user's machine.
+machine=$(readelf -h "$CORE" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')
+[ "$machine" = "$ELF_MACHINE" ] \
+    || die "core is '$machine', expected '$ELF_MACHINE' for $ARCH — remove $CORE and rebuild"
+"$CORE" -v | head -1 | sed 's/^/    /'
 
 # ---------------------------------------------------------------- icons
 
@@ -134,7 +151,7 @@ install -d "$DEST/DEBIAN" "$DEST/usr/bin" "$DEST$LIBDIR" \
            "$DEST/usr/share/applications" "$DEST/usr/share/doc/$PKG"
 
 install -m 755 "$GUI_SRC" "$DEST$LIBDIR/$PKG"
-install -m 755 "$BUILD/mihomo" "$DEST$LIBDIR/mihomo"
+install -m 755 "$CORE" "$DEST$LIBDIR/mihomo"
 
 # A wrapper rather than a code change: MIHOMO_MANIFOLD_CORE is already the
 # documented override, the app checks its own config first, and `exec` means

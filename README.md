@@ -178,11 +178,13 @@ in a keyring — the core needs them in the clear anyway.
 
 ## Installing on Debian and Ubuntu
 
-Releases carry a `.deb` that is self-contained: the GUI, the mihomo core it
-drives, the desktop entry and the icons.
+Releases carry self-contained `.deb` packages for both amd64 (x86-64) and
+arm64 (AArch64): GUI, the mihomo core it drives, the desktop entry and the
+icons.
 
 ```sh
-sudo apt install ./mihomo-manifold_0.1.0_amd64.deb
+sudo apt install ./mihomo-manifold_<version>_amd64.deb  # x86-64
+sudo apt install ./mihomo-manifold_<version>_arm64.deb  # ARM64
 ```
 
 The core is installed at `/usr/lib/mihomo-manifold/mihomo` and `postinst` grants

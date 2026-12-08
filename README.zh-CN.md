@@ -110,9 +110,10 @@ NixOS 模块会安装 `/run/wrappers/bin/mihomo` 并赋予其 `cap_net_admin,cap
 订阅 URL 包含访问令牌，并以纯文本 0600 权限文件存储，而非密钥环——因为核心无论如何都需要明文读取它们。
 
 ## 在 Debian 和 Ubuntu 上安装
-发布版本包含一个独立的 `.deb` 包：包含 GUI、其驱动的 mihomo 核心、桌面入口和图标。
+发布版本提供 amd64（x86-64）和 arm64（AArch64）两种独立的 `.deb` 包：包含 GUI、其驱动的 mihomo 核心、桌面入口和图标。
 ```sh
-sudo apt install ./mihomo-manifold_0.1.0_amd64.deb
+sudo apt install ./mihomo-manifold_<version>_amd64.deb  # x86-64
+sudo apt install ./mihomo-manifold_<version>_arm64.deb  # ARM64
 ```
 核心安装在 `/usr/lib/mihomo-manifold/mihomo`，`postinst` 脚本会为其授予 `cap_net_admin,cap_net_raw,cap_net_bind_service` 权限，因此 TUN 模式在首次启动时即可工作，且 GUI 本身永远不会以 root 身份运行。`/usr/bin` 中的包装器将 GUI 指向该核心；可设置 `MIHOMO_MANIFOLD_CORE` 环境变量以覆盖此行为。
 

@@ -1,13 +1,16 @@
 # Debian packaging
 
-The `.deb` is built by GitHub Actions on **Ubuntu 26.04**, and by
+The `.deb` is built by GitHub Actions on **Ubuntu 26.04**, natively on both
+architectures (`ubuntu-26.04` for amd64, `ubuntu-26.04-arm` for arm64), and by
 `packaging/build-deb.sh` locally. The script is the same in both places, so a
 packaging bug is reproducible without pushing a tag.
 
-The runner is pinned to `ubuntu-26.04` rather than `ubuntu-latest` on purpose:
-the crate compiles against GTK 4.18 and libadwaita 1.5, which Ubuntu 24.04 does
-not carry, and `ubuntu-latest` only migrates to 26.04 across a two-month window.
-Pinning keeps a tagged build reproducible.
+The runners are pinned rather than using `ubuntu-latest` on purpose: the crate
+compiles against GTK 4.18 and libadwaita 1.5, which Ubuntu 24.04 does not carry,
+and `ubuntu-latest` only migrates to 26.04 across a two-month window. Pinning
+keeps a tagged build reproducible. Cross-compiling is deliberately avoided:
+`dpkg-shlibdeps` has to resolve the target architecture's libraries to produce
+honest `Depends`.
 
 ## What the package contains
 
@@ -64,7 +67,11 @@ packaging/build-deb.sh
 
 The result lands in `result/mihomo-manifold_<version>_<arch>.deb`. It needs
 GTK 4.18 or newer to build, so the host must be Ubuntu 25.10 or newer,
-Fedora 42 or newer, or equivalent.
+Fedora 42 or newer, or equivalent. On arm64, use an arm64 host; the core is
+downloaded from the matching upstream asset and checked against the target
+ELF architecture before packaging. The core cache is per architecture
+(`.build/mihomo-<arch>`), so alternating `ARCH=amd64` and `ARCH=arm64` builds
+on one machine cannot mix binaries.
 
 `librsvg2-bin` is what renders the icon. Without it the script falls back to
 `python3-cairosvg`; without either it stops. ImageMagick is not an acceptable
@@ -123,6 +130,7 @@ mihomo-manifold --print-config > /tmp/c.yaml
 |---------|-------|-----|
 | `dpkg-shlibdeps failed` | `dpkg-dev` not installed | `sudo apt install dpkg-dev` |
 | `no mihomo asset mapped for '<arch>'` | Architecture not in the `case` in `build-deb.sh` | Add the mapping, or set `MIHOMO_BIN` for a local core |
+| `core is '<machine>', expected '<machine>' for <arch>` | The staged core does not match the package architecture — usually a stale cache or a wrong `MIHOMO_BIN` | Delete `.build/mihomo-<arch>` or point `MIHOMO_BIN` at the right binary. Upstream's arm64 asset is `mihomo-linux-<version>.gz`, with no `-v1` segment |
 | Core download fails with a TLS error | The asset CDN is unreachable from your network | `MIHOMO_BIN=/path/to/mihomo packaging/build-deb.sh`. `api.github.com` may still work while release assets do not — they are different hosts |
 | `need rsvg-convert … or python3-cairosvg` | Neither renderer installed | `sudo apt install librsvg2-bin` |
 | Icon renders as a plain rounded square | ImageMagick used as the renderer | Install `librsvg2-bin`; only the first SVG element survives |

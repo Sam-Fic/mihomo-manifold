@@ -3,6 +3,15 @@ name: Build Debian package
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release to add missing packages to (empty = build artifacts only)
+        required: false
+        type: string
+      source_ref:
+        description: Git ref to build from (empty = the tag being released, or the dispatched ref)
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -11,13 +20,29 @@ permissions:
   contents: write
 
 jobs:
-  build-deb:
-    name: Build .deb on Ubuntu 26.04
-    runs-on: ubuntu-26.04
+  build:
+    name: Build ${{ matrix.arch }} .deb on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    env:
+      ARCH: ${{ matrix.arch }}
+      TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
 
     steps:
       - name: Check out source
         uses: actions/checkout@v5
+        with:
+          # A manual run can build an older tag's exact tree while using the
+          # current workflow: needed to add an architecture to an existing
+          # release without mixing in later commits.
+          ref: ${{ inputs.source_ref || github.ref }}
 
       - name: Install build dependencies
         run: |
@@ -38,10 +63,9 @@ jobs:
           workspaces: . -> target
 
       - name: Verify tag and crate version agree
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          TAG_NAME: ${{ github.ref_name }}
+        if: env.TAG_NAME != ''
         run: |
+          set -eu
           crate_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           test -n "$crate_version"
           test "$crate_version" = "${TAG_NAME#v}"
@@ -81,8 +105,10 @@ jobs:
           test "$actual_count" -eq "$expected_count"
           echo "icons: $actual_count sizes"
 
-          (cd result && sha256sum ./*.deb) > result/SHA256SUMS
-          cat result/SHA256SUMS
+          # The filename is the contract. A wrong-architecture binary that got
+          # through the packaging script must not reach a release under the
+          # other architecture's name.
+          test "$(dpkg-deb -f "$PACKAGE_FILE" Architecture)" = "$ARCH"
 
           echo "file=$PACKAGE_FILE" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$PACKAGE_FILE")" >> "$GITHUB_OUTPUT"
@@ -103,15 +129,74 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish package to the matching GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  publish:
+    name: Publish packages to release
+    needs: build
+    if: needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '')
+    runs-on: ubuntu-26.04
+    env:
+      TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Download built packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: mihomo-manifold_*.deb
+          merge-multiple: true
+          path: release-assets
+
+      - name: Publish packages and checksums
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
-          PACKAGE_FILE: ${{ steps.package.outputs.file }}
         run: |
           set -eu
-          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" --title "MihomoManifold $TAG_NAME" --generate-notes || true
+          test -n "$TAG_NAME"
+          debs=(release-assets/*.deb)
+          test "${#debs[@]}" -eq 2
+          for deb in "${debs[@]}"; do
+            base=$(basename "$deb")
+            arch=${base%.deb}
+            arch=${arch##*_}
+            test "$(dpkg-deb -f "$deb" Architecture)" = "$arch"
+          done
+
+          if [ "${{ github.ref_type }}" = tag ]; then
+            gh release view "$TAG_NAME" >/dev/null 2>&1 \
+              || gh release create "$TAG_NAME" --title "MihomoManifold $TAG_NAME" --generate-notes
+            replace_all=yes
+          else
+            # A manual run only adds what is missing. It must not silently
+            # replace an asset somebody else already shipped under this tag.
+            gh release view "$TAG_NAME" >/dev/null \
+              || { echo "release $TAG_NAME does not exist" >&2; exit 1; }
+            replace_all=no
           fi
-          gh release upload "$TAG_NAME" "$PACKAGE_FILE" result/SHA256SUMS --clobber
+
+          existing=$(gh release view "$TAG_NAME" --json assets -q '.assets[].name')
+
+          cd release-assets
+          if printf '%s\n' "$existing" | grep -qxF SHA256SUMS; then
+            mkdir -p ../existing-sums
+            gh release download "$TAG_NAME" --pattern SHA256SUMS --dir ../existing-sums
+            cp ../existing-sums/SHA256SUMS ./SHA256SUMS
+          fi
+
+          : > SHA256SUMS.new
+          for deb in *.deb; do
+            if [ "$replace_all" = no ] && printf '%s\n' "$existing" | grep -qxF "$deb"; then
+              echo "keeping existing asset $deb"
+              # Keep its published checksum; the rebuilt deb may differ in
+              # bytes from the one already attached to the release.
+              old=$(awk -v f="$deb" '{ n=$NF; sub(/^\.\//, "", n); if (n == f) { print $1 "  " f; exit } }' SHA256SUMS)
+              [ -n "$old" ] || { echo "no checksum for $deb in published SHA256SUMS" >&2; exit 1; }
+              printf '%s\n' "$old" >> SHA256SUMS.new
+              continue
+            fi
+            gh release upload "$TAG_NAME" "$deb" --clobber
+            sha256sum "$deb" >> SHA256SUMS.new
+          done
+          sort -u SHA256SUMS.new > SHA256SUMS
+          rm -f SHA256SUMS.new
+          cat SHA256SUMS
+          gh release upload "$TAG_NAME" SHA256SUMS --clobber
