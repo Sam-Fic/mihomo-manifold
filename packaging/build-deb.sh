@@ -50,7 +50,7 @@ case "$ARCH" in
     arm64)
         # Upstream has no -v1 segment on the arm64 asset. Adding one gives a
         # 404, so do not derive this name from the amd64 spelling.
-        MIHOMO_ASSET="mihomo-linux-${MIHOMO_VERSION}.gz"
+        MIHOMO_ASSET="mihomo-linux-arm64-${MIHOMO_VERSION}.gz"
         ELF_MACHINE="AArch64"
         ;;
     *)     die "no mihomo asset mapped for '$ARCH' — add a case to build-deb.sh" ;;

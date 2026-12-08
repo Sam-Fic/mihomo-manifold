@@ -130,7 +130,7 @@ mihomo-manifold --print-config > /tmp/c.yaml
 |---------|-------|-----|
 | `dpkg-shlibdeps failed` | `dpkg-dev` not installed | `sudo apt install dpkg-dev` |
 | `no mihomo asset mapped for '<arch>'` | Architecture not in the `case` in `build-deb.sh` | Add the mapping, or set `MIHOMO_BIN` for a local core |
-| `core is '<machine>', expected '<machine>' for <arch>` | The staged core does not match the package architecture — usually a stale cache or a wrong `MIHOMO_BIN` | Delete `.build/mihomo-<arch>` or point `MIHOMO_BIN` at the right binary. Upstream's arm64 asset is `mihomo-linux-<version>.gz`, with no `-v1` segment |
+| `core is '<machine>', expected '<machine>' for <arch>` | The staged core does not match the package architecture — usually a stale cache or a wrong `MIHOMO_BIN` | Delete `.build/mihomo-<arch>` or point `MIHOMO_BIN` at the right binary. Upstream's arm64 asset is `mihomo-linux-arm64-<version>.gz`, with no `-v1` segment |
 | Core download fails with a TLS error | The asset CDN is unreachable from your network | `MIHOMO_BIN=/path/to/mihomo packaging/build-deb.sh`. `api.github.com` may still work while release assets do not — they are different hosts |
 | `need rsvg-convert … or python3-cairosvg` | Neither renderer installed | `sudo apt install librsvg2-bin` |
 | Icon renders as a plain rounded square | ImageMagick used as the renderer | Install `librsvg2-bin`; only the first SVG element survives |
