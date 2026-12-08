@@ -61,10 +61,12 @@ gh workflow run build-deb.yml --ref main \
 ```
 
 `release_tag` is the release to repair; `source_ref` is the exact tree to
-build from, so a newer `main` does not leak into an older release. Manual runs
-upload only assets the release does not already have, and merge their checksums
-into the published `SHA256SUMS`. Leave `release_tag` empty to build artifacts
-without touching a release.
+build from, so a newer `main` does not leak into an older release. The packaging
+helpers still come from the dispatched ref (`main`), which is how an old tag
+gets current packaging fixes without being re-tagged. Manual runs upload only
+assets the release does not already have, and merge their checksums into the
+published `SHA256SUMS`. Leave `release_tag` empty to build artifacts without
+touching a release.
 
 ### 4. Watch the build
 
